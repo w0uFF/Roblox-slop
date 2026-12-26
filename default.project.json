@@ -1,0 +1,17 @@
+{
+  "name": "Vertical Climb - Movement Lab",
+  "tree": {
+    "$className": "DataModel",
+    "ReplicatedStorage": {
+      "ClimbShared": { "$path": "src/shared" }
+    },
+    "ServerScriptService": { "Lab": { "$path": "src/server" } },
+    "StarterPlayer": {
+      "StarterPlayerScripts": { "Lab": { "$path": "src/client" } },
+      "$properties": { "CharacterWalkSpeed": 0, "CharacterJumpPower": 0 }
+    },
+    "Workspace": {
+      "$properties": { "Gravity": 61.57535714285714, "StreamingEnabled": false }
+    }
+  }
+}
