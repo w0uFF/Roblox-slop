@@ -25,3 +25,7 @@ The first acceleration trace (from zero to ~8 m/s) fits an exponential response 
 6. Only after owner approves movement/maps, begin chains/multiplayer and other modes.
 
 Units: one stud is treated as 0.28 m consistently. Prototype is keyboard/mouse only. The lab includes an original straight runway, measured gaps and a pad test station; it is not the final map or a claim that existing speedrun cuts already work.
+
+## 0.1.1 user-test corrective iteration
+
+0.1.0 user reported extremely slow movement. Two credible causes are default Humanoid ground locomotion counteracting explicit velocity, and foot-height ray detection missing the floor. No runtime trace was available to distinguish them. 0.1.1 disables the native state machine for the solo laboratory, installs one collision hull with explicit network ownership, uses its underside for ground detection, and reports commanded versus measured speed. Existing movement constants are unchanged. The avatar visual controller uses the existing avatar animation assets if available, rather than native movement forces. Runtime verification still required.

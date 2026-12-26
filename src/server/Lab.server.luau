@@ -1,5 +1,6 @@
 --!strict
 local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Lighting = game:GetService("Lighting")
 local Profile = require(ReplicatedStorage.ClimbShared.Framework.ReferenceProfile)
@@ -120,7 +121,7 @@ local reset = Instance.new("RemoteEvent")
 reset.Name = "ResetLab"
 reset.Parent = ReplicatedStorage.ClimbShared
 local lastReset: {[Player]: number} = {}
-reset.OnServerEvent:Connect(function(player)
+local function resetPlayer(player: Player)
 	local now = os.clock()
 	if lastReset[player] and now-lastReset[player] < 0.35 then return end
 	lastReset[player] = now
@@ -134,7 +135,18 @@ reset.OnServerEvent:Connect(function(player)
 		root.AssemblyLinearVelocity = Vector3.zero
 		root.AssemblyAngularVelocity = Vector3.zero
 	end
+end
+reset.OnServerEvent:Connect(resetPlayer)
+RunService.Heartbeat:Connect(function()
+	for _,player in ipairs(Players:GetPlayers()) do
+		local char = player.Character
+		local rootPart = if char then char:FindFirstChild("HumanoidRootPart") else nil
+		if rootPart and rootPart:IsA("BasePart") and rootPart.Position.Y < -20*STUD then
+			resetPlayer(player)
+		end
+	end
 end)
+
 Players.PlayerRemoving:Connect(function(player) lastReset[player] = nil end)
 workspace.FallenPartsDestroyHeight = -60*STUD
 Lighting.ClockTime = 17.5

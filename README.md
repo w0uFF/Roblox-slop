@@ -12,7 +12,7 @@ Install [Roblox Studio](https://create.roblox.com/) once and clone/download this
 - Controls: bind keys and toggle scroll jump for the current test.
 - CSV log: dump rolling local telemetry to Studio Output; when the button says CSV logged, double-click `ExportTelemetry.bat` to extract just the marked CSV from your local Studio log. No network upload.
 
-The Movement Lab benchmarks horizontal momentum, air strafing, ordinary hops and pad timing. This is a first prototype, not a finished level or verified match to the original game. See [reference and acceptance gates](docs/REFERENCE.md).
+Version 0.1.1 isolates the custom movement controller from default Roblox locomotion and displays commanded versus measured velocity. The Movement Lab benchmarks horizontal momentum, air strafing, ordinary hops and pad timing. This is a first prototype, not a finished level or verified match to the original game. See [reference and acceptance gates](docs/REFERENCE.md).
 
 ## Development
 

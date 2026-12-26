@@ -19,6 +19,10 @@ playerModule:GetControls():Disable()
 local character: Model? = nil
 local humanoid: Humanoid? = nil
 local root: BasePart? = nil
+local collider: BasePart? = nil
+local upright: AlignOrientation? = nil
+local commandSpeed = 0
+local groundDistance = 0
 local held: {[Enum.KeyCode]: boolean} = {}
 local inputTimes: {number} = {}
 local padContact: number? = nil
@@ -41,6 +45,8 @@ local cameraSensitivity = 0.0026
 local telemetry = table.create(7200)
 local sampleIndex = 0
 local sampleCount = 0
+local tracks: {[string]: AnimationTrack} = {}
+local animState: string? = nil
 local exportBusy = false
 local sessionStart = os.clock()
 local maxSamples = 7200
@@ -51,7 +57,7 @@ gui.ResetOnSpawn = false
 gui.IgnoreGuiInset = false
 gui.Parent = player:WaitForChild("PlayerGui")
 local panel = Instance.new("Frame")
-panel.Size = UDim2.fromOffset(310, 282)
+panel.Size = UDim2.fromOffset(310, 304)
 panel.Position = UDim2.fromOffset(16, 16)
 panel.BackgroundColor3 = Color3.fromRGB(15,21,30)
 panel.BackgroundTransparency = 0.08
@@ -79,11 +85,11 @@ local function textLabel(name: string, y: number, height: number, size: number, 
 	return l
 end
 local heading = textLabel("Heading",12,20,13,Color3.fromRGB(64,209,187))
-heading.Text = "MOVEMENT LAB   /   PROTOTYPE 0.1"
+heading.Text = "MOVEMENT LAB   /   PROTOTYPE 0.1.1"
 local speedLabel = textLabel("Speed",36,42,30,Color3.fromRGB(238,245,249))
-local details = textLabel("Details",85,61,15,Color3.fromRGB(184,198,211))
-local padLabel = textLabel("PadTiming",153,34,14,Color3.fromRGB(255,176,77))
-local hint = textLabel("Hint",190,48,13,Color3.fromRGB(184,198,211))
+local details = textLabel("Details",85,83,15,Color3.fromRGB(184,198,211))
+local padLabel = textLabel("PadTiming",173,34,14,Color3.fromRGB(255,176,77))
+local hint = textLabel("Hint",210,48,13,Color3.fromRGB(184,198,211))
 hint.Text = "E: station at spawn  |  R: reset\nSettings: press a control to rebind"
 local function button(name: string, label: string, x: number, y: number, w: number, parent: Instance): TextButton
 	local b = Instance.new("TextButton")
@@ -104,16 +110,16 @@ local function button(name: string, label: string, x: number, y: number, w: numb
 end
 local menu = Instance.new("Frame")
 menu.Size = UDim2.fromOffset(310,185)
-menu.Position = UDim2.fromOffset(16,306)
+menu.Position = UDim2.fromOffset(16,328)
 menu.BackgroundColor3 = panel.BackgroundColor3
 menu.Visible = false
 menu.Parent = gui
 local menuCorner = Instance.new("UICorner")
 menuCorner.CornerRadius = UDim.new(0,10)
 menuCorner.Parent = menu
-local toggle = button("Settings","Controls",10,242,94,panel)
-local resetBtn = button("Reset","Reset",108,242,94,panel)
-local csvBtn = button("CSV","CSV log",206,242,94,panel)
+local toggle = button("Settings","Controls",10,264,94,panel)
+local resetBtn = button("Reset","Reset",108,264,94,panel)
+local csvBtn = button("CSV","CSV log",206,264,94,panel)
 toggle.Activated:Connect(function() menu.Visible = not menu.Visible end)
 resetBtn.Activated:Connect(function() reset:FireServer() end)
 local bindButtons: {[string]: TextButton} = {}
@@ -216,22 +222,67 @@ end)
 local rayParams = RaycastParams.new()
 rayParams.FilterType = Enum.RaycastFilterType.Exclude
 rayParams.IgnoreWater = true
+rayParams.RespectCanCollide = true
+local function configureAnimations(c: Model,h: Humanoid)
+	for _,track in pairs(tracks) do track:Stop(0); track:Destroy() end
+	table.clear(tracks)
+	animState = nil
+	local animate = c:WaitForChild("Animate",3)
+	local animator = h:FindFirstChildOfClass("Animator")
+	if not animate or not animator then return end
+	local selected: {[string]: Animation} = {}
+	for _,name in ipairs({"idle","walk","run","jump","fall"}) do
+		local folder = animate:FindFirstChild(name)
+		if folder then
+			local animation = folder:FindFirstChildWhichIsA("Animation",true)
+			if animation then selected[name] = animation end
+		end
+	end
+	if not selected.idle or not (selected.walk or selected.run) then return end
+	if animate:IsA("LocalScript") then animate.Enabled = false end
+	for _,track in ipairs(animator:GetPlayingAnimationTracks()) do track:Stop(0.1) end
+	for name,animation in pairs(selected) do
+		local success,track = pcall(function() return animator:LoadAnimation(animation) end)
+		if success then
+			track.Looped = name == "idle" or name == "walk" or name == "run" or name == "fall"
+			track.Priority = if name == "idle" then Enum.AnimationPriority.Idle else Enum.AnimationPriority.Movement
+			tracks[name] = track
+		end
+	end
+end
+
+local function updateAnimation(v: Vector3)
+	local name = if lastGrounded then
+		(if Math.speed(v.X,v.Z)<0.2 then "idle" else (if tracks.run then "run" else "walk"))
+		else (if v.Y>0.4 then "jump" else "fall")
+	local track = tracks[name] or tracks.idle
+	if not track then return end
+	if animState ~= name then
+		if animState and tracks[animState] then tracks[animState]:Stop(0.12) end
+		track:Play(0.12)
+		animState = name
+	end
+	if name == "walk" or name == "run" then track:AdjustSpeed(math.clamp(Math.speed(v.X,v.Z)/5,0.5,2.1)) end
+end
+
 local function attach(c: Model)
 	local h = c:WaitForChild("Humanoid") :: Humanoid
 	local r = c:WaitForChild("HumanoidRootPart") :: BasePart
+	local hull = c:WaitForChild("LabCollider",10) :: BasePart?
+	local align = r:WaitForChild("LabUpright",10) :: AlignOrientation?
 	if c ~= player.Character then return end
-	character, humanoid, root = c,h,r
+	if not hull or not align then
+		status = "ERROR / hull not ready"
+		warn("MovementLab: isolated server hull missing")
+		return
+	end
+	character, humanoid, root, collider, upright = c,h,r,hull,align
+	-- Replication and local controller state agree; no native movement force.
+	h.EvaluateStateMachine = false
+	h.AutoRotate = false
 	h.WalkSpeed = 0
-	h.UseJumpPower = true
 	h.JumpPower = 0
 	h.JumpHeight = 0
-	h:SetStateEnabled(Enum.HumanoidStateType.Jumping,false)
-	for _,obj in ipairs(c:GetDescendants()) do
-		if obj:IsA("BasePart") then
-			local props = obj.CurrentPhysicalProperties
-			obj.CustomPhysicalProperties = PhysicalProperties.new(props.Density,0,0,100,100)
-		end
-	end
 	rayParams.FilterDescendantsInstances = {c}
 	table.clear(held)
 	table.clear(inputTimes)
@@ -242,6 +293,7 @@ local function attach(c: Model)
 	lastGrounded = false
 	jumpCount = 0
 	maxSpeed = 0
+	task.spawn(configureAnimations,c,h)
 end
 player.CharacterAdded:Connect(attach)
 if player.Character then task.spawn(attach,player.Character) end
@@ -282,13 +334,21 @@ local function wishDirection(): Vector3
 end
 
 RunService.PreSimulation:Connect(function(dt)
-	local r,h,c = root,humanoid,character
-	if not r or not h or not c or r.Parent ~= c or h.Health <= 0 then return end
+	local r,h,c,hull,align = root,humanoid,character,collider,upright
+	if not r or not h or not c or not hull or not align or r.Parent ~= c or h.Health <= 0 then return end
 	if h:GetState() == Enum.HumanoidStateType.Dead then return end
 	local now = os.clock()
 	local v = r.AssemblyLinearVelocity * P.studMetres
-	local foot = r.Size.Y/2 + h.HipHeight + (if h.RigType == Enum.HumanoidRigType.R6 then 2 else 0)
-	local hit = workspace:Raycast(r.Position,Vector3.new(0,-(foot+0.38),0),rayParams)
+	-- Probe from the actual physical hull underside, not a Humanoid guess.
+	-- The shallow support box covers the footprint, including platform edges.
+	local bottom = hull.Position - Vector3.new(0,hull.Size.Y/2,0)
+	local probeOrigin = CFrame.new(bottom+Vector3.new(0,0.18,0))
+	local probeSize = Vector3.new(hull.Size.X*0.88,0.08,hull.Size.Z*0.88)
+	local hit = workspace:Blockcast(probeOrigin,probeSize,Vector3.new(0,-0.42,0),rayParams)
+	if not hit then
+		hit = workspace:Raycast(bottom+Vector3.new(0,0.18,0),Vector3.new(0,-0.42,0),rayParams)
+	end
+	groundDistance = if hit then hit.Distance * P.studMetres else -1
 	local groundPart = if hit then hit.Instance else nil
 	local grounded = hit ~= nil and hit.Normal.Y >= 0.7 and v.Y <= 0.8 and now-lastJump>0.065
 	local onPad = grounded and groundPart ~= nil and groundPart:GetAttribute("MovementPad") == true
@@ -304,7 +364,6 @@ RunService.PreSimulation:Connect(function(dt)
 		vy = P.normalPadSpeed
 		jumping = true
 		lastJump = now
-		h:ChangeState(Enum.HumanoidStateType.Freefall)
 	elseif not onPad and (padContact == nil or now-padContact>0.15) then
 		padArmed = true
 	end
@@ -340,7 +399,6 @@ RunService.PreSimulation:Connect(function(dt)
 				lastJump = now
 				jumpCount += 1
 				jumping = true
-				h:ChangeState(Enum.HumanoidStateType.Freefall)
 				break
 			end
 		end
@@ -352,7 +410,11 @@ RunService.PreSimulation:Connect(function(dt)
 		end
 	end
 	local vx,vz = Math.step(v.X,v.Z,wish.X,wish.Z,grounded,jumping,dt,P)
-	h:Move(wish,false)
+	-- Only this controller writes velocity. No Humanoid:Move/WalkSpeed force.
+	if wish.Magnitude > 0.001 then
+		align.CFrame = CFrame.lookAt(Vector3.zero,wish)
+	end
+	commandSpeed = Math.speed(vx,vz)
 	r.AssemblyLinearVelocity = Vector3.new(vx,vy,vz)*STUD
 	lastGrounded = grounded and not jumping
 	status = if onPad then "PAD" elseif jumping then "JUMP" elseif grounded then "GROUND" else "AIR"
@@ -372,8 +434,9 @@ RunService.RenderStepped:Connect(function(dt)
 	local r = root
 	if not r or not r.Parent then return end
 	local v = r.AssemblyLinearVelocity * P.studMetres
+	updateAnimation(v)
 	speedLabel.Text = string.format("%05.2f m/s",Math.speed(v.X,v.Z))
-	details.Text = string.format("%s  •  Peak %.2f m/s\nHeight %.2f m  •  VY %+.2f\nJumps %d",status,maxSpeed,r.Position.Y*P.studMetres,v.Y,jumpCount)
+	details.Text = string.format("%s  •  Peak %.2f m/s\nCommand %.2f m/s  •  Ground %.2f m\nHeight %.2f m  •  VY %+.2f\nJumps %d",status,maxSpeed,commandSpeed,groundDistance,r.Position.Y*P.studMetres,v.Y,jumpCount)
 	padLabel.Text = lastPadText .. (if lastPadMs then string.format(" (%+.2f ms)",lastPadMs) else "")
 	hint.Text = "E: station  |  "..bindings.reset.Name..": reset  |  Tab: cursor\nJump: "..bindings.jump.Name..(if wheelEnabled then " / mouse wheel" else "")
 end)
